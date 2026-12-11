@@ -1,0 +1,216 @@
+--- a/dlls/winegstreamer/video_decoder.c
++++ b/dlls/winegstreamer/video_decoder.c
+@@ -113,6 +113,7 @@
+     DMO_MEDIA_TYPE dmo_output_type;
+ 
+     INT32 previous_stride;
++    BOOL prepend_header; /* loop fix: next input is the first one to a recreated transform */
+ };
+ 
+ static inline struct video_decoder *impl_from_IUnknown(IUnknown *iface)
+@@ -606,7 +607,7 @@
+         return MF_E_NO_MORE_TYPES;
+ 
+     /* CW HACK 26265 */
+-    if (is_macos() && IsEqualGUID(decoder->output_types[index], &MFVideoFormat_NV12))
++    if (0 && is_macos() && IsEqualGUID(decoder->output_types[index], &MFVideoFormat_NV12))
+     {
+         WARN("Skipping NV12 output format\n");
+         index++;
+@@ -877,7 +878,23 @@
+         return decoder->wg_transform ? wg_transform_drain(decoder->wg_transform) : MF_E_TRANSFORM_TYPE_NOT_SET;
+ 
+     case MFT_MESSAGE_COMMAND_FLUSH:
+-        return decoder->wg_transform ? wg_transform_flush(decoder->wg_transform) : MF_E_TRANSFORM_TYPE_NOT_SET;
++        if (!decoder->wg_transform)
++            return MF_E_TRANSFORM_TYPE_NOT_SET;
++        /* Loop fix: macOS vtdec does not resume decoding after drain + flush,
++         * so start over with a new transform, like the first play does. */
++        if (decoder->input_type && decoder->output_type && !decoder->IMediaObject_iface.lpVtbl)
++        {
++            hr = try_create_wg_transform(decoder, decoder->output_type);
++            wg_sample_queue_flush(decoder->wg_sample_queue, TRUE);
++            if (SUCCEEDED(hr))
++            {
++                decoder->prepend_header = TRUE;
++                return S_OK;
++            }
++            ERR("Failed to recreate transform on flush, hr %#lx.\n", hr);
++            return hr;
++        }
++        return wg_transform_flush(decoder->wg_transform);
+ 
+     case MFT_MESSAGE_NOTIFY_START_OF_STREAM:
+         decoder->sample_time = -1;
+@@ -889,6 +906,43 @@
+     }
+ }
+ 
++/* Loop fix: the first sample after a loop carries a discontinuity flag the first
++ * play does not have; give the new transform what the first play gives it. */
++static HRESULT push_without_discontinuity(struct video_decoder *decoder, IMFSample *sample)
++{
++    IMFMediaBuffer *buffer;
++    IMFSample *out;
++    DWORD count, i;
++    LONGLONG value;
++    HRESULT hr;
++
++    if (FAILED(hr = MFCreateSample(&out)))
++        return hr;
++    if (SUCCEEDED(hr = IMFSample_CopyAllItems(sample, (IMFAttributes *)out)))
++    {
++        IMFSample_DeleteItem(out, &MFSampleExtension_Discontinuity);
++        if (SUCCEEDED(IMFSample_GetSampleTime(sample, &value)))
++            IMFSample_SetSampleTime(out, value);
++        if (SUCCEEDED(IMFSample_GetSampleDuration(sample, &value)))
++            IMFSample_SetSampleDuration(out, value);
++        if (SUCCEEDED(hr = IMFSample_GetBufferCount(sample, &count)))
++        {
++            for (i = 0; i < count && SUCCEEDED(hr); i++)
++            {
++                if (SUCCEEDED(hr = IMFSample_GetBufferByIndex(sample, i, &buffer)))
++                {
++                    hr = IMFSample_AddBuffer(out, buffer);
++                    IMFMediaBuffer_Release(buffer);
++                }
++            }
++        }
++    }
++    if (SUCCEEDED(hr))
++        hr = wg_transform_push_mf(decoder->wg_transform, out, decoder->wg_sample_queue);
++    IMFSample_Release(out);
++    return hr;
++}
++
+ static HRESULT WINAPI transform_ProcessInput(IMFTransform *iface, DWORD id, IMFSample *sample, DWORD flags)
+ {
+     struct video_decoder *decoder = impl_from_IMFTransform(iface);
+@@ -904,6 +958,14 @@
+     if (!decoder->previous_stride)
+         set_previous_stride(decoder);
+ 
++    if (decoder->prepend_header)
++    {
++        HRESULT hr = push_without_discontinuity(decoder, sample);
++        if (hr != MF_E_NOTACCEPTING)
++            decoder->prepend_header = FALSE;
++        return hr;
++    }
++
+     return wg_transform_push_mf(decoder->wg_transform, sample, decoder->wg_sample_queue);
+ }
+ 
+@@ -1673,8 +1735,8 @@
+     if (FAILED(hr = MFCreateAttributes(&decoder->attributes, 16)))
+         goto failed;
+     if (FAILED(hr = IMFAttributes_SetUINT32(decoder->attributes, &MF_LOW_LATENCY, FALSE))
+-            || FAILED(hr = IMFAttributes_SetUINT32(decoder->attributes, &MF_SA_D3D_AWARE, TRUE))
+-            || FAILED(hr = IMFAttributes_SetUINT32(decoder->attributes, &MF_SA_D3D11_AWARE, TRUE))
++            || FAILED(hr = IMFAttributes_SetUINT32(decoder->attributes, &MF_SA_D3D_AWARE, FALSE))
++            || FAILED(hr = IMFAttributes_SetUINT32(decoder->attributes, &MF_SA_D3D11_AWARE, FALSE))
+             || FAILED(hr = IMFAttributes_SetUINT32(decoder->attributes,
+                     &MFT_DECODER_EXPOSE_OUTPUT_TYPES_IN_NATIVE_ORDER, FALSE)))
+         goto failed;
+--- a/dlls/winegstreamer/aac_decoder.c
++++ b/dlls/winegstreamer/aac_decoder.c
+@@ -68,6 +68,7 @@
+ 
+     wg_transform_t wg_transform;
+     struct wg_sample_queue *wg_sample_queue;
++    BOOL fresh; /* loop fix: next input is the first one to a recreated transform */
+ };
+ 
+ static struct aac_decoder *impl_from_IMFTransform(IMFTransform *iface)
+@@ -524,8 +525,74 @@
+ 
+ static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_TYPE message, ULONG_PTR param)
+ {
+-    FIXME("iface %p, message %#x, param %p stub!\n", iface, message, (void *)param);
+-    return S_OK;
++    struct aac_decoder *decoder = impl_from_IMFTransform(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, message %#x, param %p.\n", iface, message, (void *)param);
++
++    switch (message)
++    {
++    case MFT_MESSAGE_COMMAND_FLUSH:
++        if (!decoder->wg_transform)
++            return MF_E_TRANSFORM_TYPE_NOT_SET;
++        /* Loop fix: start over with a new transform, so that the frame the decoder
++         * still holds from the previous play does not come out after the next
++         * loop with a timestamp past the clip's end (after which the application's
++         * player gives up a loop later). Drain stays ignored, as before. */
++        if (decoder->input_type && decoder->output_type)
++        {
++            hr = try_create_wg_transform(decoder);
++            wg_sample_queue_flush(decoder->wg_sample_queue, TRUE);
++            if (FAILED(hr))
++            {
++                ERR("Failed to recreate transform on flush, hr %#lx.\n", hr);
++                return hr;
++            }
++            decoder->fresh = TRUE;
++            return S_OK;
++        }
++        return wg_transform_flush(decoder->wg_transform);
++
++    default:
++        return S_OK;
++    }
++}
++
++/* Loop fix: the first sample after a loop carries a discontinuity flag the first
++ * play does not have; give the new transform what the first play gives it. */
++static HRESULT push_without_discontinuity(struct aac_decoder *decoder, IMFSample *sample)
++{
++    IMFMediaBuffer *buffer;
++    IMFSample *out;
++    DWORD count, i;
++    LONGLONG value;
++    HRESULT hr;
++
++    if (FAILED(hr = MFCreateSample(&out)))
++        return hr;
++    if (SUCCEEDED(hr = IMFSample_CopyAllItems(sample, (IMFAttributes *)out)))
++    {
++        IMFSample_DeleteItem(out, &MFSampleExtension_Discontinuity);
++        if (SUCCEEDED(IMFSample_GetSampleTime(sample, &value)))
++            IMFSample_SetSampleTime(out, value);
++        if (SUCCEEDED(IMFSample_GetSampleDuration(sample, &value)))
++            IMFSample_SetSampleDuration(out, value);
++        if (SUCCEEDED(hr = IMFSample_GetBufferCount(sample, &count)))
++        {
++            for (i = 0; i < count && SUCCEEDED(hr); i++)
++            {
++                if (SUCCEEDED(hr = IMFSample_GetBufferByIndex(sample, i, &buffer)))
++                {
++                    hr = IMFSample_AddBuffer(out, buffer);
++                    IMFMediaBuffer_Release(buffer);
++                }
++            }
++        }
++    }
++    if (SUCCEEDED(hr))
++        hr = wg_transform_push_mf(decoder->wg_transform, out, decoder->wg_sample_queue);
++    IMFSample_Release(out);
++    return hr;
+ }
+ 
+ static HRESULT WINAPI transform_ProcessInput(IMFTransform *iface, DWORD id, IMFSample *sample, DWORD flags)
+@@ -537,6 +604,14 @@
+     if (!decoder->wg_transform)
+         return MF_E_TRANSFORM_TYPE_NOT_SET;
+ 
++    if (decoder->fresh)
++    {
++        HRESULT hr = push_without_discontinuity(decoder, sample);
++        if (hr != MF_E_NOTACCEPTING)
++            decoder->fresh = FALSE;
++        return hr;
++    }
++
+     return wg_transform_push_mf(decoder->wg_transform, sample, decoder->wg_sample_queue);
+ }
+ 
