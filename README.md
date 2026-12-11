@@ -25,15 +25,33 @@ macOS 27 says support for Intel-based apps ends in macOS 28. This DLL runs under
 
 ## Install
 
-Quit CrossOver (and Steam/the game in it), then from this folder run:
+You don't need to know git or the terminal. Copy and paste is enough.
 
-```
-bash scripts/install.sh
-```
+1. On this page, click the green Code button, then Download ZIP. Open the downloaded file so it unzips into a folder (usually `crossover-winegstreamer-loopfix-main` in Downloads).
+2. Quit CrossOver completely: click CrossOver in the menu bar, then Quit CrossOver. Steam and the game inside it have to be closed too.
+3. Open Terminal (press Cmd+Space, type "Terminal", press Return).
+4. Type `cd` followed by one space, drag the unzipped folder onto the Terminal window, and press Return. This moves Terminal into that folder.
+5. Paste this and press Return:
 
-It backs up your current `winegstreamer.dll`, checks the checksum, copies the patched one into CrossOver.app and re-signs the app.
+   ```
+   bash scripts/install.sh
+   ```
 
-To undo it, run `bash scripts/install.sh --uninstall`, or just reinstall CrossOver.
+6. When the last line says `Done.`, it's installed. Start CrossOver and run the game.
+
+The script backs up your current `winegstreamer.dll`, checks the checksum, copies the patched one into CrossOver.app and re-signs the app.
+
+### If you see an error
+
+- `No such file or directory`: Terminal isn't in the right folder. Do step 4 again.
+- `CrossOver is running`: something is still open. Quit CrossOver again; if it keeps saying this, restart the Mac and try once more.
+- `built for CrossOver 26.3 only`: your CrossOver is a different version, and this DLL won't work with it.
+- `CrossOver.app not found`: CrossOver has to be in Applications (or Applications in your home folder).
+- Anything else: open an issue on this repo and paste the whole Terminal output.
+
+### Undo and updates
+
+To undo it, do steps 2 to 4 and run `bash scripts/install.sh --uninstall`, or just reinstall CrossOver.
 
 Updating CrossOver replaces the file, so you'll need to run the installer again afterwards (only if it's still 26.3).
 
