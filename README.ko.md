@@ -25,33 +25,20 @@ macOS 27에 macOS 28부터 Intel 기반 앱 지원이 끝난다는 안내가 있
 
 ## 설치
 
-git이나 터미널을 몰라도 괜찮아요. 복사해서 붙여넣기만 하면 됩니다.
-
-1. 이 페이지에서 초록색 Code 버튼을 누르고 Download ZIP을 선택하세요. 받은 파일을 열면 폴더로 풀려요(보통 다운로드 폴더에 `crossover-winegstreamer-loopfix-main`).
-2. CrossOver를 완전히 종료하세요. 메뉴 막대에서 CrossOver를 누르고 CrossOver 종료를 선택하면 됩니다. 그 안의 Steam과 게임도 꺼져 있어야 해요.
-3. 터미널을 여세요(Cmd+Space를 누르고 "터미널"을 입력한 뒤 Return).
-4. `cd`와 띄어쓰기 한 칸을 입력하고, 압축을 푼 폴더를 터미널 창에 끌어다 놓은 다음 Return을 누르세요. 터미널이 그 폴더로 이동합니다.
-5. 아래 줄을 붙여넣고 Return을 누르세요.
+1. 이 레포를 받아서(Code → Download ZIP) 압축을 풀거나 `git clone` 하세요.
+2. CrossOver를 종료하세요. 그 안의 Steam과 게임도 꺼야 해요.
+3. 터미널에서 폴더로 이동한 뒤 설치 스크립트를 실행하세요.
 
    ```
+   cd ~/Downloads/crossover-winegstreamer-loopfix-main
    bash scripts/install.sh
    ```
 
-6. 마지막 줄에 `Done.`이 나오면 설치가 끝난 거예요. CrossOver를 켜고 게임을 실행하세요.
+4. 마지막 줄에 `Done.`이 나오면 설치된 거예요.
 
-스크립트는 기존 `winegstreamer.dll`을 백업하고, 체크섬을 확인한 다음, 수정본을 CrossOver.app에 넣고 다시 서명합니다.
+기존 `winegstreamer.dll`을 백업하고, 체크섬을 확인한 다음, 수정본을 CrossOver.app에 넣고 다시 서명합니다. `Error:`로 시작하는 줄이 나오고 멈추면 그 메시지에 원인이 적혀 있어요(대부분 CrossOver가 아직 켜져 있거나 버전이 26.3이 아닌 경우).
 
-### 에러가 나오면
-
-- `No such file or directory`: 터미널이 올바른 폴더에 있지 않아요. 4번을 다시 해 주세요.
-- `CrossOver is running`: 아직 켜져 있는 게 있어요. CrossOver를 다시 종료하고, 그래도 같은 메시지가 나오면 Mac을 재시동한 뒤 다시 해 보세요.
-- `built for CrossOver 26.3 only`: CrossOver 버전이 달라서 이 DLL을 쓸 수 없어요.
-- `CrossOver.app not found`: CrossOver가 응용 프로그램 폴더(또는 홈 폴더 안의 응용 프로그램)에 있어야 해요.
-- 그 밖의 에러: 이 레포에 이슈를 열고 터미널에 나온 내용을 전부 붙여넣어 주세요.
-
-### 되돌리기와 업데이트
-
-되돌리려면 2~4번을 한 뒤 `bash scripts/install.sh --uninstall`을 실행하거나, CrossOver를 다시 설치하면 돼요.
+되돌리려면 `bash scripts/install.sh --uninstall`을 실행하거나 CrossOver를 다시 설치하면 돼요.
 
 CrossOver를 업데이트하면 파일이 바뀌어서 다시 설치해야 합니다. 버전이 26.3 그대로일 때만요.
 
